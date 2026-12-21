@@ -1,0 +1,22 @@
+# Build artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+
+# Local configuration
+config.local.json
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+
+# IDE settings
+.idea/
