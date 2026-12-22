@@ -4,10 +4,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"messengerhub/internal/messenger"
+	"messengerhub/internal/service"
 )
 
 const version = "0.1.0"
@@ -95,56 +95,26 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	switch target {
-	case "telegram":
-		return sendTelegram(*message, stdout, stderr)
-
-	case "discord":
-		return sendDiscord(*message, stdout, stderr)
-
-	case "slack":
-		fmt.Fprintln(stderr, "Error: slack integration is not implemented yet.")
-		return 1
-	}
-
-	return 2
+	return sendMessage(target, *message, stdout, stderr)
 }
 
-// sendTelegram sends a message using the configured Telegram client.
-func sendTelegram(message string, stdout, stderr io.Writer) int {
-	token := os.Getenv("TELEGRAM_BOT_TOKEN")
-	chatID := os.Getenv("TELEGRAM_CHAT_ID")
-
-	client, err := messenger.NewTelegramClient(token, chatID)
+// sendMessage creates a messenger client and delivers the message.
+func sendMessage(
+	platform string,
+	message string,
+	stdout, stderr io.Writer,
+) int {
+	client, err := messenger.NewClient(platform)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
 
-	fmt.Fprintln(stdout, "Sending message to Telegram...")
+	messageService := service.NewMessengerService(client)
 
-	if err := client.Send(message); err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
+	fmt.Fprintf(stdout, "Sending message to %s...\n", platform)
 
-	fmt.Fprintln(stdout, "Message sent successfully.")
-	return 0
-}
-
-// sendDiscord sends a message using the configured Discord client.
-func sendDiscord(message string, stdout, stderr io.Writer) int {
-	webhookURL := os.Getenv("DISCORD_WEBHOOK_URL")
-
-	client, err := messenger.NewDiscordClient(webhookURL)
-	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-
-	fmt.Fprintln(stdout, "Sending message to Discord...")
-
-	if err := client.Send(message); err != nil {
+	if err := messageService.Send(message); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
