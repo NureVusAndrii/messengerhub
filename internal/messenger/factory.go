@@ -23,7 +23,9 @@ func NewClient(platform string) (Messenger, error) {
 		)
 
 	case "slack":
-		return nil, fmt.Errorf("Slack integration is not implemented yet")
+		return NewSlackClient(
+			os.Getenv("SLACK_WEBHOOK_URL"),
+		)
 
 	default:
 		return nil, fmt.Errorf("unsupported platform %q", platform)

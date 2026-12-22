@@ -150,19 +150,21 @@ Global options:
   -h, --help       Display help information
   -v, --version    Display application version
 
-Platforms:
-  telegram   Available
-  discord    Available
-  slack      Coming soon
+Supported platforms:
+  telegram
+  discord
+  slack
 
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot API token
   TELEGRAM_CHAT_ID     Telegram destination chat ID
   DISCORD_WEBHOOK_URL  Discord incoming webhook URL
+  SLACK_WEBHOOK_URL    Slack incoming webhook URL
 
 Examples:
   messenger send --to telegram --message "Hello, world!"
   messenger send --to discord --message "Deployment complete"
+  messenger send --to slack --message "Build successful"
 
 Run 'messenger send --help' for command-specific help.
 `, version)

@@ -9,4 +9,5 @@ type Messenger interface {
 var (
 	_ Messenger = (*TelegramClient)(nil)
 	_ Messenger = (*DiscordClient)(nil)
+	_ Messenger = (*SlackClient)(nil)
 )
