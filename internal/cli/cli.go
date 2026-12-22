@@ -1,14 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"strings"
-
 	"messengerhub/internal/config"
 	"messengerhub/internal/messenger"
 	"messengerhub/internal/service"
+	"strings"
+	"time"
 )
 
 const version = "0.1.0"
@@ -155,26 +156,75 @@ func printDeliveryReport(
 	stdout, stderr io.Writer,
 ) {
 	for _, result := range report.Results {
+		duration := result.Duration.Round(time.Millisecond)
+
 		if result.IsSuccess() {
 			fmt.Fprintf(
 				stdout,
-				"[SUCCESS] %s: message delivered\n",
+				"[SUCCESS] %s: message delivered (%s)\n",
 				result.Platform,
+				duration,
 			)
-		} else {
+
+			continue
+		}
+
+		var deliveryError *messenger.DeliveryError
+
+		if errors.As(result.Error, &deliveryError) {
+			if deliveryError.StatusCode > 0 {
+				fmt.Fprintf(
+					stderr,
+					"[FAILED]  %s: %s (HTTP %d, %s)\n",
+					result.Platform,
+					deliveryError.Kind,
+					deliveryError.StatusCode,
+					duration,
+				)
+			} else {
+				fmt.Fprintf(
+					stderr,
+					"[FAILED]  %s: %s (%s)\n",
+					result.Platform,
+					deliveryError.Kind,
+					duration,
+				)
+			}
+
 			fmt.Fprintf(
 				stderr,
-				"[FAILED]  %s: %v\n",
-				result.Platform,
-				result.Error,
+				"  %s\n",
+				deliveryError.Message,
 			)
+
+			if deliveryError.RetryAfter > 0 {
+				fmt.Fprintf(
+					stderr,
+					"  Retry after: %s\n",
+					deliveryError.RetryAfter,
+				)
+			}
+
+			continue
 		}
+
+		fmt.Fprintf(
+			stderr,
+			"[FAILED]  %s: unexpected delivery error (%s)\n",
+			result.Platform,
+			duration,
+		)
 	}
 
 	fmt.Fprintln(stdout, "\nDelivery summary:")
 	fmt.Fprintf(stdout, "  Total:      %d\n", len(report.Results))
 	fmt.Fprintf(stdout, "  Successful: %d\n", report.SuccessCount())
 	fmt.Fprintf(stdout, "  Failed:     %d\n", report.FailureCount())
+	fmt.Fprintf(
+		stdout,
+		"  Duration:   %s\n",
+		report.Duration.Round(time.Millisecond),
+	)
 }
 
 // printHelp displays the application usage.

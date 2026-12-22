@@ -1,8 +1,10 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"messengerhub/internal/messenger"
 )
@@ -14,6 +16,7 @@ type ClientFactory func(platform string) (messenger.Messenger, error)
 type DeliveryResult struct {
 	Platform string
 	Error    error
+	Duration time.Duration
 }
 
 // IsSuccess reports whether the message was delivered successfully.
@@ -23,7 +26,8 @@ func (r DeliveryResult) IsSuccess() bool {
 
 // DeliveryReport contains the results of all delivery attempts.
 type DeliveryReport struct {
-	Results []DeliveryResult
+	Results  []DeliveryResult
+	Duration time.Duration
 }
 
 // SuccessCount returns the number of successful deliveries.
@@ -78,6 +82,8 @@ func (s *MessengerService) Send(
 		return DeliveryReport{}, fmt.Errorf("client factory is not configured")
 	}
 
+	startedAt := time.Now()
+
 	report := DeliveryReport{
 		Results: make([]DeliveryResult, 0, len(platforms)),
 	}
@@ -87,6 +93,8 @@ func (s *MessengerService) Send(
 		report.Results = append(report.Results, result)
 	}
 
+	report.Duration = time.Since(startedAt)
+
 	return report, nil
 }
 
@@ -94,31 +102,57 @@ func (s *MessengerService) Send(
 func (s *MessengerService) sendToPlatform(
 	platform string,
 	message string,
-) DeliveryResult {
-	result := DeliveryResult{
-		Platform: platform,
-	}
+) (result DeliveryResult) {
+	startedAt := time.Now()
+
+	result.Platform = platform
+
+	defer func() {
+		result.Duration = time.Since(startedAt)
+	}()
 
 	client, err := s.createClient(platform)
 	if err != nil {
-		result.Error = fmt.Errorf(
-			"client initialization failed: %w",
-			err,
-		)
+		var deliveryError *messenger.DeliveryError
+
+		if errors.As(err, &deliveryError) {
+			result.Error = deliveryError
+		} else {
+			result.Error = messenger.NewDeliveryError(
+				platform,
+				messenger.ErrorConfiguration,
+				0,
+				err.Error(),
+			)
+		}
 
 		return result
 	}
 
 	if client == nil {
-		result.Error = fmt.Errorf("messenger client is not configured")
+		result.Error = messenger.NewDeliveryError(
+			platform,
+			messenger.ErrorConfiguration,
+			0,
+			"messenger client is not configured",
+		)
+
 		return result
 	}
 
 	if err := client.Send(message); err != nil {
-		result.Error = fmt.Errorf(
-			"message delivery failed: %w",
-			err,
-		)
+		var deliveryError *messenger.DeliveryError
+
+		if errors.As(err, &deliveryError) {
+			result.Error = deliveryError
+		} else {
+			result.Error = messenger.NewDeliveryError(
+				platform,
+				messenger.ErrorUnknown,
+				0,
+				"unexpected message delivery error",
+			)
+		}
 	}
 
 	return result

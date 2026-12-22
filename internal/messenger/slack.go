@@ -1,14 +1,9 @@
 package messenger
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // SlackClient handles communication with Slack incoming webhooks.
@@ -17,24 +12,36 @@ type SlackClient struct {
 	httpClient *http.Client
 }
 
-// slackRequest represents the webhook request payload.
+// slackRequest represents a Slack webhook payload.
 type slackRequest struct {
 	Text      string `json:"text"`
 	Mrkdwn    bool   `json:"mrkdwn"`
 	LinkNames bool   `json:"link_names"`
 }
 
-// NewSlackClient creates a Slack client with the given webhook URL.
+// NewSlackClient creates a Slack webhook client.
 func NewSlackClient(webhookURL string) (*SlackClient, error) {
+	const platform = "slack"
+
 	webhookURL = strings.TrimSpace(webhookURL)
 
 	if webhookURL == "" {
-		return nil, fmt.Errorf("Slack webhook URL is not configured")
+		return nil, NewDeliveryError(
+			platform,
+			ErrorConfiguration,
+			0,
+			"Slack webhook URL is not configured",
+		)
 	}
 
 	parsedURL, err := url.Parse(webhookURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid Slack webhook URL")
+		return nil, NewDeliveryError(
+			platform,
+			ErrorConfiguration,
+			0,
+			"invalid Slack webhook URL",
+		)
 	}
 
 	if parsedURL.Scheme != "https" ||
@@ -43,7 +50,12 @@ func NewSlackClient(webhookURL string) (*SlackClient, error) {
 		!strings.HasPrefix(parsedURL.Path, "/services/") ||
 		parsedURL.RawQuery != "" ||
 		parsedURL.Fragment != "" {
-		return nil, fmt.Errorf("invalid Slack webhook URL")
+		return nil, NewDeliveryError(
+			platform,
+			ErrorConfiguration,
+			0,
+			"invalid Slack webhook URL",
+		)
 	}
 
 	pathParts := strings.Split(
@@ -55,24 +67,31 @@ func NewSlackClient(webhookURL string) (*SlackClient, error) {
 		pathParts[0] == "" ||
 		pathParts[1] == "" ||
 		pathParts[2] == "" {
-		return nil, fmt.Errorf("invalid Slack webhook URL")
+		return nil, NewDeliveryError(
+			platform,
+			ErrorConfiguration,
+			0,
+			"invalid Slack webhook URL",
+		)
 	}
 
 	return &SlackClient{
 		webhookURL: parsedURL.String(),
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		httpClient: newHTTPClient(),
 	}, nil
 }
 
 // Send sends a text message to the configured Slack channel.
 func (s *SlackClient) Send(message string) error {
+	const platform = "slack"
+
 	if strings.TrimSpace(message) == "" {
-		return fmt.Errorf("message cannot be empty")
+		return NewDeliveryError(
+			platform,
+			ErrorValidation,
+			0,
+			"message cannot be empty",
+		)
 	}
 
 	payload := slackRequest{
@@ -81,75 +100,70 @@ func (s *SlackClient) Send(message string) error {
 		LinkNames: false,
 	}
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("failed to encode Slack request: %w", err)
-	}
-
-	request, err := http.NewRequest(
-		http.MethodPost,
+	statusCode, headers, body, err := postJSON(
+		platform,
+		s.httpClient,
 		s.webhookURL,
-		bytes.NewReader(body),
+		payload,
 	)
 	if err != nil {
-		return fmt.Errorf("failed to create Slack request")
+		return err
 	}
 
-	request.Header.Set("Content-Type", "application/json")
+	result := strings.TrimSpace(string(body))
 
-	response, err := s.httpClient.Do(request)
-	if err != nil {
-		return fmt.Errorf("Slack request failed: network error or timeout")
-	}
-	defer response.Body.Close()
+	if statusCode == http.StatusOK {
+		if result == "ok" {
+			return nil
+		}
 
-	responseBody, err := io.ReadAll(
-		io.LimitReader(response.Body, 4096),
-	)
-	if err != nil {
-		return fmt.Errorf(
-			"failed to read Slack response (HTTP %d)",
-			response.StatusCode,
+		return NewDeliveryError(
+			platform,
+			ErrorInvalidResponse,
+			statusCode,
+			"unexpected Slack API response",
 		)
 	}
 
-	result := strings.TrimSpace(string(responseBody))
-
-	if response.StatusCode == http.StatusOK && result == "ok" {
-		return nil
-	}
-
-	return fmt.Errorf(
-		"Slack API error (HTTP %d): %s",
-		response.StatusCode,
-		slackErrorDescription(result),
+	deliveryError := newHTTPError(
+		platform,
+		statusCode,
+		headers,
 	)
-}
 
-// slackErrorDescription converts known Slack errors into safe descriptions.
-func slackErrorDescription(code string) string {
-	switch code {
-	case "invalid_payload":
-		return "invalid request payload"
-	case "invalid_token":
-		return "invalid webhook token"
-	case "no_service":
-		return "webhook does not exist or has been disabled"
-	case "no_active_hooks":
-		return "webhook is inactive"
-	case "channel_not_found":
-		return "destination channel not found"
-	case "channel_is_archived":
-		return "destination channel is archived"
-	case "action_prohibited":
-		return "action prohibited by workspace policy"
-	case "posting_to_general_channel_denied":
-		return "posting to the general channel is not permitted"
-	case "rollup_error":
-		return "internal Slack server error"
-	case "no_text":
-		return "message text is required"
-	default:
-		return "unexpected API response"
+	if deliveryError.Kind == ErrorRateLimit {
+		return deliveryError
 	}
+
+	switch result {
+	case "invalid_payload", "no_text":
+		deliveryError.Kind = ErrorValidation
+		deliveryError.Message = "invalid request payload"
+
+	case "invalid_token":
+		deliveryError.Kind = ErrorAuthentication
+		deliveryError.Message = "invalid webhook token"
+
+	case "no_service", "no_active_hooks":
+		deliveryError.Kind = ErrorNotFound
+		deliveryError.Message = "webhook is unavailable"
+
+	case "channel_not_found":
+		deliveryError.Kind = ErrorNotFound
+		deliveryError.Message = "destination channel not found"
+
+	case "channel_is_archived":
+		deliveryError.Kind = ErrorNotFound
+		deliveryError.Message = "destination channel is archived"
+
+	case "action_prohibited", "posting_to_general_channel_denied":
+		deliveryError.Kind = ErrorPermission
+		deliveryError.Message = "action prohibited by workspace policy"
+
+	case "rollup_error":
+		deliveryError.Kind = ErrorServer
+		deliveryError.Message = "internal Slack server error"
+	}
+
+	return deliveryError
 }
