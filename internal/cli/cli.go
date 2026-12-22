@@ -99,12 +99,11 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	case "telegram":
 		return sendTelegram(*message, stdout, stderr)
 
-	case "discord", "slack":
-		fmt.Fprintf(
-			stderr,
-			"Error: %s integration is not implemented yet.\n",
-			target,
-		)
+	case "discord":
+		return sendDiscord(*message, stdout, stderr)
+
+	case "slack":
+		fmt.Fprintln(stderr, "Error: slack integration is not implemented yet.")
 		return 1
 	}
 
@@ -123,6 +122,27 @@ func sendTelegram(message string, stdout, stderr io.Writer) int {
 	}
 
 	fmt.Fprintln(stdout, "Sending message to Telegram...")
+
+	if err := client.Send(message); err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintln(stdout, "Message sent successfully.")
+	return 0
+}
+
+// sendDiscord sends a message using the configured Discord client.
+func sendDiscord(message string, stdout, stderr io.Writer) int {
+	webhookURL := os.Getenv("DISCORD_WEBHOOK_URL")
+
+	client, err := messenger.NewDiscordClient(webhookURL)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintln(stdout, "Sending message to Discord...")
 
 	if err := client.Send(message); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -162,15 +182,17 @@ Global options:
 
 Platforms:
   telegram   Available
-  discord    Coming soon
+  discord    Available
   slack      Coming soon
 
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot API token
   TELEGRAM_CHAT_ID     Telegram destination chat ID
+  DISCORD_WEBHOOK_URL  Discord incoming webhook URL
 
 Examples:
   messenger send --to telegram --message "Hello, world!"
+  messenger send --to discord --message "Deployment complete"
 
 Run 'messenger send --help' for command-specific help.
 `, version)
