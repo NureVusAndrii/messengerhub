@@ -4,7 +4,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"messengerhub/internal/messenger"
 )
 
 const version = "0.1.0"
@@ -92,16 +95,45 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	fmt.Fprintln(stdout, "Message preview")
-	fmt.Fprintln(stdout, "---------------")
-	fmt.Fprintf(stdout, "Platform: %s\n", target)
-	fmt.Fprintf(stdout, "Message:  %s\n", *message)
-	fmt.Fprintln(stdout, "\nStatus: preview only (not sent).")
+	switch target {
+	case "telegram":
+		return sendTelegram(*message, stdout, stderr)
 
+	case "discord", "slack":
+		fmt.Fprintf(
+			stderr,
+			"Error: %s integration is not implemented yet.\n",
+			target,
+		)
+		return 1
+	}
+
+	return 2
+}
+
+// sendTelegram sends a message using the configured Telegram client.
+func sendTelegram(message string, stdout, stderr io.Writer) int {
+	token := os.Getenv("TELEGRAM_BOT_TOKEN")
+	chatID := os.Getenv("TELEGRAM_CHAT_ID")
+
+	client, err := messenger.NewTelegramClient(token, chatID)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintln(stdout, "Sending message to Telegram...")
+
+	if err := client.Send(message); err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintln(stdout, "Message sent successfully.")
 	return 0
 }
 
-// isSupportedPlatform checks whether a platform is supported.
+// isSupportedPlatform checks whether a platform is recognized.
 func isSupportedPlatform(platform string) bool {
 	switch platform {
 	case "telegram", "discord", "slack":
@@ -128,14 +160,17 @@ Global options:
   -h, --help       Display help information
   -v, --version    Display application version
 
-Supported platforms:
-  telegram
-  discord
-  slack
+Platforms:
+  telegram   Available
+  discord    Coming soon
+  slack      Coming soon
+
+Environment variables:
+  TELEGRAM_BOT_TOKEN   Telegram bot API token
+  TELEGRAM_CHAT_ID     Telegram destination chat ID
 
 Examples:
   messenger send --to telegram --message "Hello, world!"
-  messenger send --to discord --message "Deployment complete"
 
 Run 'messenger send --help' for command-specific help.
 `, version)
