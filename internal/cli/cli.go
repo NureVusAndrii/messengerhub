@@ -45,10 +45,10 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("send", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 
-	platform := flags.String(
+	target := flags.String(
 		"to",
 		"",
-		"Target messaging platform",
+		"Target platforms (comma-separated or 'all')",
 	)
 
 	message := flags.String(
@@ -61,10 +61,25 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(flags.Output(), "Usage:")
 		fmt.Fprintln(
 			flags.Output(),
-			"  messenger send --to <platform> --message <text>",
+			"  messenger send --to <platforms> --message <text>",
 		)
+
 		fmt.Fprintln(flags.Output(), "\nOptions:")
 		flags.PrintDefaults()
+
+		fmt.Fprintln(flags.Output(), "\nExamples:")
+		fmt.Fprintln(
+			flags.Output(),
+			`  messenger send --to telegram --message "Hello!"`,
+		)
+		fmt.Fprintln(
+			flags.Output(),
+			`  messenger send --to telegram,discord --message "Hello!"`,
+		)
+		fmt.Fprintln(
+			flags.Output(),
+			`  messenger send --to all --message "Hello!"`,
+		)
 	}
 
 	if err := flags.Parse(args); err != nil {
@@ -80,15 +95,9 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	target := strings.ToLower(strings.TrimSpace(*platform))
-
-	if target == "" {
-		fmt.Fprintln(stderr, "Error: target platform is required.")
-		return 2
-	}
-
-	if !isSupportedPlatform(target) {
-		fmt.Fprintf(stderr, "Error: unsupported platform %q\n", target)
+	platforms, err := messenger.ParsePlatforms(*target)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 2
 	}
 
@@ -103,43 +112,69 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	return sendMessage(target, *message, cfg, stdout, stderr)
+	return sendMessage(platforms, *message, cfg, stdout, stderr)
 }
 
-// sendMessage creates a messenger client and delivers the message.
+// sendMessage delivers a message to the selected platforms.
 func sendMessage(
-	platform string,
+	platforms []string,
 	message string,
 	cfg config.Config,
 	stdout, stderr io.Writer,
 ) int {
-	client, err := messenger.NewClient(platform, cfg)
+	createClient := func(platform string) (messenger.Messenger, error) {
+		return messenger.NewClient(platform, cfg)
+	}
+
+	messageService := service.NewMessengerService(createClient)
+
+	fmt.Fprintf(
+		stdout,
+		"Sending message to %d platform(s)...\n\n",
+		len(platforms),
+	)
+
+	report, err := messageService.Send(platforms, message)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
 
-	messageService := service.NewMessengerService(client)
+	printDeliveryReport(report, stdout, stderr)
 
-	fmt.Fprintf(stdout, "Sending message to %s...\n", platform)
-
-	if err := messageService.Send(message); err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
+	if report.HasFailures() {
 		return 1
 	}
 
-	fmt.Fprintln(stdout, "Message sent successfully.")
 	return 0
 }
 
-// isSupportedPlatform checks whether a platform is recognized.
-func isSupportedPlatform(platform string) bool {
-	switch platform {
-	case "telegram", "discord", "slack":
-		return true
-	default:
-		return false
+// printDeliveryReport displays the results of message delivery.
+func printDeliveryReport(
+	report service.DeliveryReport,
+	stdout, stderr io.Writer,
+) {
+	for _, result := range report.Results {
+		if result.IsSuccess() {
+			fmt.Fprintf(
+				stdout,
+				"[SUCCESS] %s: message delivered\n",
+				result.Platform,
+			)
+		} else {
+			fmt.Fprintf(
+				stderr,
+				"[FAILED]  %s: %v\n",
+				result.Platform,
+				result.Error,
+			)
+		}
 	}
+
+	fmt.Fprintln(stdout, "\nDelivery summary:")
+	fmt.Fprintf(stdout, "  Total:      %d\n", len(report.Results))
+	fmt.Fprintf(stdout, "  Successful: %d\n", report.SuccessCount())
+	fmt.Fprintf(stdout, "  Failed:     %d\n", report.FailureCount())
 }
 
 // printHelp displays the application usage.
@@ -151,7 +186,7 @@ Usage:
   messenger <command> [options]
 
 Commands:
-  send       Send a message to a messaging platform
+  send       Send a message to one or more messaging platforms
   help       Display help information
   version    Display application version
 
@@ -160,9 +195,11 @@ Global options:
   -v, --version    Display application version
 
 Supported platforms:
-  telegram
-  discord
-  slack
+  %s
+
+Target selection:
+  Specify a single platform, a comma-separated list of platforms,
+  or 'all' to send a message to every supported platform.
 
 Configuration:
   Settings are loaded from a local .env file and environment
@@ -178,9 +215,9 @@ Environment variables:
 
 Examples:
   messenger send --to telegram --message "Hello, world!"
-  messenger send --to discord --message "Deployment complete"
-  messenger send --to slack --message "Build successful"
+  messenger send --to telegram,discord --message "Deployment complete"
+  messenger send --to all --message "Build successful"
 
 Run 'messenger send --help' for command-specific help.
-`, version)
+`, version, strings.Join(messenger.SupportedPlatforms(), "\n  "))
 }
