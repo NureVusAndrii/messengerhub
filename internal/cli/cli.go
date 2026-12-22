@@ -6,11 +6,13 @@ import (
 	"io"
 	"strings"
 
+	"messengerhub/internal/config"
 	"messengerhub/internal/messenger"
 	"messengerhub/internal/service"
 )
 
 const version = "0.1.0"
+const configPath = ".env"
 
 // Run processes command-line arguments and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -95,16 +97,23 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	return sendMessage(target, *message, stdout, stderr)
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	return sendMessage(target, *message, cfg, stdout, stderr)
 }
 
 // sendMessage creates a messenger client and delivers the message.
 func sendMessage(
 	platform string,
 	message string,
+	cfg config.Config,
 	stdout, stderr io.Writer,
 ) int {
-	client, err := messenger.NewClient(platform)
+	client, err := messenger.NewClient(platform, cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
@@ -154,6 +163,12 @@ Supported platforms:
   telegram
   discord
   slack
+
+Configuration:
+  Settings are loaded from a local .env file and environment
+  variables. Environment variables take precedence.
+
+  Copy .env.example to .env and configure your credentials.
 
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot API token

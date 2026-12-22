@@ -2,30 +2,50 @@ package messenger
 
 import (
 	"fmt"
-	"os"
 	"strings"
+
+	"messengerhub/internal/config"
 )
 
 // NewClient creates a messenger client for the specified platform.
-func NewClient(platform string) (Messenger, error) {
+func NewClient(platform string, cfg config.Config) (Messenger, error) {
 	platform = strings.ToLower(strings.TrimSpace(platform))
+
+	if err := cfg.Validate(platform); err != nil {
+		return nil, err
+	}
 
 	switch platform {
 	case "telegram":
-		return NewTelegramClient(
-			os.Getenv("TELEGRAM_BOT_TOKEN"),
-			os.Getenv("TELEGRAM_CHAT_ID"),
+		client, err := NewTelegramClient(
+			cfg.Telegram.BotToken,
+			cfg.Telegram.ChatID,
 		)
+		if err != nil {
+			return nil, err
+		}
+
+		return client, nil
 
 	case "discord":
-		return NewDiscordClient(
-			os.Getenv("DISCORD_WEBHOOK_URL"),
+		client, err := NewDiscordClient(
+			cfg.Discord.WebhookURL,
 		)
+		if err != nil {
+			return nil, err
+		}
+
+		return client, nil
 
 	case "slack":
-		return NewSlackClient(
-			os.Getenv("SLACK_WEBHOOK_URL"),
+		client, err := NewSlackClient(
+			cfg.Slack.WebhookURL,
 		)
+		if err != nil {
+			return nil, err
+		}
+
+		return client, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported platform %q", platform)
