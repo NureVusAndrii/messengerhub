@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"messengerhub/internal/formatter"
 )
 
 // SlackClient handles communication with Slack incoming webhooks.
@@ -81,8 +83,16 @@ func NewSlackClient(webhookURL string) (*SlackClient, error) {
 	}, nil
 }
 
-// Send sends a text message to the configured Slack channel.
+// Send sends a plain text message to the configured Slack channel.
 func (s *SlackClient) Send(message string) error {
+	return s.SendFormatted(message, formatter.Plain)
+}
+
+// SendFormatted sends a message using the selected formatting mode.
+func (s *SlackClient) SendFormatted(
+	message string,
+	format formatter.Format,
+) error {
 	const platform = "slack"
 
 	if strings.TrimSpace(message) == "" {
@@ -94,9 +104,23 @@ func (s *SlackClient) Send(message string) error {
 		)
 	}
 
+	formatted, err := formatter.FormatMessage(
+		platform,
+		message,
+		format,
+	)
+	if err != nil {
+		return NewDeliveryError(
+			platform,
+			ErrorValidation,
+			0,
+			"invalid message format",
+		)
+	}
+
 	payload := slackRequest{
-		Text:      message,
-		Mrkdwn:    false,
+		Text:      formatted.Text,
+		Mrkdwn:    formatted.Markdown,
 		LinkNames: false,
 	}
 

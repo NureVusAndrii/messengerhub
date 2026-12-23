@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"messengerhub/internal/formatter"
 )
 
 // DiscordClient handles communication with Discord incoming webhooks.
@@ -97,6 +99,14 @@ func NewDiscordClient(webhookURL string) (*DiscordClient, error) {
 
 // Send sends a text message to the configured Discord channel.
 func (d *DiscordClient) Send(message string) error {
+	return d.SendFormatted(message, formatter.Plain)
+}
+
+// SendFormatted sends a message using the selected formatting mode.
+func (d *DiscordClient) SendFormatted(
+	message string,
+	format formatter.Format,
+) error {
 	const platform = "discord"
 
 	if strings.TrimSpace(message) == "" {
@@ -108,8 +118,22 @@ func (d *DiscordClient) Send(message string) error {
 		)
 	}
 
+	formatted, err := formatter.FormatMessage(
+		platform,
+		message,
+		format,
+	)
+	if err != nil {
+		return NewDeliveryError(
+			platform,
+			ErrorValidation,
+			0,
+			"invalid message format",
+		)
+	}
+
 	payload := discordRequest{
-		Content: message,
+		Content: formatted.Text,
 		AllowedMentions: discordAllowedMentions{
 			Parse: []string{},
 		},

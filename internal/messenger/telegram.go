@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"messengerhub/internal/formatter"
 )
 
 // TelegramClient handles communication with the Telegram Bot API.
@@ -17,8 +19,9 @@ type TelegramClient struct {
 
 // telegramRequest represents a Telegram sendMessage payload.
 type telegramRequest struct {
-	ChatID string `json:"chat_id"`
-	Text   string `json:"text"`
+	ChatID    string `json:"chat_id"`
+	Text      string `json:"text"`
+	ParseMode string `json:"parse_mode,omitempty"`
 }
 
 // telegramResponseParameters contains additional API error information.
@@ -63,8 +66,16 @@ func NewTelegramClient(token, chatID string) (*TelegramClient, error) {
 	}, nil
 }
 
-// Send sends a text message to the configured Telegram chat.
+// Send sends a plain text message to the configured Telegram chat.
 func (t *TelegramClient) Send(message string) error {
+	return t.SendFormatted(message, formatter.Plain)
+}
+
+// SendFormatted sends a message using the selected formatting mode.
+func (t *TelegramClient) SendFormatted(
+	message string,
+	format formatter.Format,
+) error {
 	const platform = "telegram"
 
 	if strings.TrimSpace(message) == "" {
@@ -76,14 +87,29 @@ func (t *TelegramClient) Send(message string) error {
 		)
 	}
 
+	formatted, err := formatter.FormatMessage(
+		platform,
+		message,
+		format,
+	)
+	if err != nil {
+		return NewDeliveryError(
+			platform,
+			ErrorValidation,
+			0,
+			"invalid message format",
+		)
+	}
+
 	endpoint := fmt.Sprintf(
 		"https://api.telegram.org/bot%s/sendMessage",
 		t.token,
 	)
 
 	payload := telegramRequest{
-		ChatID: t.chatID,
-		Text:   message,
+		ChatID:    t.chatID,
+		Text:      formatted.Text,
+		ParseMode: formatted.ParseMode,
 	}
 
 	statusCode, headers, body, err := postJSON(

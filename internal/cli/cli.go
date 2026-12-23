@@ -12,6 +12,7 @@ import (
 	"messengerhub/internal/config"
 	"messengerhub/internal/database"
 	"messengerhub/internal/destination"
+	"messengerhub/internal/formatter"
 	"messengerhub/internal/messenger"
 	"messengerhub/internal/service"
 )
@@ -74,6 +75,8 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		"Do not save the message to local history",
 	)
 
+	formatFlag := flags.String("format", "plain", "Message format (plain or markdown)")
+
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), `Usage:
   messenger send --to <targets> --message <text> [options]
@@ -89,6 +92,7 @@ Examples:
   messenger send --to all --message "System update"
   messenger send --to developers --message "Build successful"
   messenger send --to "developers,alerts" --message "System update"
+  messenger send --to all --message "**Build successful**" --format markdown
   messenger send --to telegram --message "Private message" --no-history`)
 	}
 
@@ -115,6 +119,12 @@ Examples:
 		return 2
 	}
 
+	messageFormat, err := formatter.ParseFormat(*formatFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 2
+	}
+
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -130,6 +140,7 @@ Examples:
 		*message,
 		defaultFactory,
 		cfg.Value,
+		messageFormat,
 		*noHistory,
 		stdout,
 		stderr,
@@ -142,6 +153,7 @@ func sendToTargets(
 	message string,
 	defaultFactory service.ClientFactory,
 	lookup func(string) string,
+	messageFormat formatter.Format,
 	noHistory bool,
 	stdout, stderr io.Writer,
 ) int {
@@ -202,11 +214,17 @@ func sendToTargets(
 			)
 		}
 
+		var client messenger.Messenger
+		var err error
 		if target.Builtin {
-			return defaultFactory(target.Platform)
+			client, err = defaultFactory(target.Platform)
+		} else {
+			client, err = target.Destination.NewClient(lookup)
 		}
-
-		return target.Destination.NewClient(lookup)
+		if err != nil {
+			return nil, err
+		}
+		return messenger.WithFormat(client, messageFormat)
 	}
 
 	messageService := service.NewMessengerService(factory)
@@ -401,6 +419,9 @@ Environment variables:
   DISCORD_WEBHOOK_URL  Discord incoming webhook URL
   SLACK_WEBHOOK_URL    Slack incoming webhook URL
 
+Message formatting:
+  Use --format plain (default) or --format markdown.
+
 History:
   Messages and delivery results are stored locally in
   data/messengerhub.db.
@@ -415,6 +436,7 @@ Examples:
   messenger send --to telegram-dev --message "Development update"
   messenger send --to developers --message "New version released"
   messenger send --to "developers,alerts" --message "System update"
+  messenger send --to all --message "**Build successful**" --format markdown
   messenger send --to telegram --message "Private message" --no-history
 
   messenger targets list
