@@ -21,5 +21,8 @@ config.local.json
 # Local destination configuration
 /targets.json
 
+# Local application data
+/data/
+
 # IDE settings
 .idea/
