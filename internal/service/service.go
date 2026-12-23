@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"messengerhub/internal/messenger"
@@ -53,19 +54,26 @@ func (r DeliveryReport) HasFailures() bool {
 	return r.FailureCount() > 0
 }
 
-// MessengerService handles message delivery across multiple platforms.
+// indexedResult associates a delivery result with its original position.
+type indexedResult struct {
+	index  int
+	result DeliveryResult
+}
+
+// MessengerService handles concurrent message delivery.
 type MessengerService struct {
 	createClient ClientFactory
 }
 
 // NewMessengerService creates a service with the given client factory.
+// The client factory must be safe for concurrent use.
 func NewMessengerService(createClient ClientFactory) *MessengerService {
 	return &MessengerService{
 		createClient: createClient,
 	}
 }
 
-// Send delivers a message to the selected platforms.
+// Send concurrently delivers a message to the selected platforms.
 func (s *MessengerService) Send(
 	platforms []string,
 	message string,
@@ -85,12 +93,35 @@ func (s *MessengerService) Send(
 	startedAt := time.Now()
 
 	report := DeliveryReport{
-		Results: make([]DeliveryResult, 0, len(platforms)),
+		Results: make([]DeliveryResult, len(platforms)),
 	}
 
-	for _, platform := range platforms {
-		result := s.sendToPlatform(platform, message)
-		report.Results = append(report.Results, result)
+	results := make(chan indexedResult, len(platforms))
+
+	var wg sync.WaitGroup
+
+	for index, platform := range platforms {
+		wg.Add(1)
+
+		go func(index int, platform string) {
+			defer wg.Done()
+
+			result := s.sendToPlatform(platform, message)
+
+			results <- indexedResult{
+				index:  index,
+				result: result,
+			}
+		}(index, platform)
+	}
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	for item := range results {
+		report.Results[item.index] = item.result
 	}
 
 	report.Duration = time.Since(startedAt)
@@ -122,7 +153,7 @@ func (s *MessengerService) sendToPlatform(
 				platform,
 				messenger.ErrorConfiguration,
 				0,
-				err.Error(),
+				"client initialization failed",
 			)
 		}
 
