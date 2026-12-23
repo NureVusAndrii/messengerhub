@@ -14,6 +14,7 @@ import (
 	"messengerhub/internal/destination"
 	"messengerhub/internal/formatter"
 	"messengerhub/internal/messenger"
+	"messengerhub/internal/notification"
 	"messengerhub/internal/service"
 )
 
@@ -77,6 +78,8 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 
 	formatFlag := flags.String("format", "plain", "Message format (plain or markdown)")
 
+	levelFlag := flags.String("level", "", "Notification level (info, success, warning or error)")
+
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), `Usage:
   messenger send --to <targets> --message <text> [options]
@@ -93,6 +96,7 @@ Examples:
   messenger send --to developers --message "Build successful"
   messenger send --to "developers,alerts" --message "System update"
   messenger send --to all --message "**Build successful**" --format markdown
+  messenger send --to developers --message "Deployment completed" --level success --format markdown
   messenger send --to telegram --message "Private message" --no-history`)
 	}
 
@@ -125,6 +129,12 @@ Examples:
 		return 2
 	}
 
+	level, err := notification.ParseLevel(*levelFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 2
+	}
+
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -137,7 +147,7 @@ Examples:
 
 	return sendToTargets(
 		*targets,
-		*message,
+		level.Apply(*message, messageFormat == formatter.Markdown),
 		defaultFactory,
 		cfg.Value,
 		messageFormat,
@@ -422,6 +432,10 @@ Environment variables:
 Message formatting:
   Use --format plain (default) or --format markdown.
 
+Notification levels:
+  Use --level info, success, warning or error.
+  Omit --level to send without a notification prefix.
+
 History:
   Messages and delivery results are stored locally in
   data/messengerhub.db.
@@ -437,6 +451,7 @@ Examples:
   messenger send --to developers --message "New version released"
   messenger send --to "developers,alerts" --message "System update"
   messenger send --to all --message "**Build successful**" --format markdown
+  messenger send --to developers --message "Deployment completed" --level success --format markdown
   messenger send --to telegram --message "Private message" --no-history
 
   messenger targets list
