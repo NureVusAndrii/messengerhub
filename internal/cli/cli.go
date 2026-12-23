@@ -18,7 +18,7 @@ import (
 	"messengerhub/internal/service"
 )
 
-const version = "0.1.0"
+const version = "1.0.0"
 const configPath = ".env"
 
 // Run processes command-line arguments and returns an exit code.
