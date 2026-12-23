@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"messengerhub/internal/config"
-	"messengerhub/internal/messenger"
-	"messengerhub/internal/service"
 	"strings"
 	"time"
+
+	"messengerhub/internal/config"
+	"messengerhub/internal/destination"
+	"messengerhub/internal/messenger"
+	"messengerhub/internal/service"
 )
 
 const version = "0.1.0"
@@ -34,6 +36,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "send":
 		return runSend(args[1:], stdout, stderr)
 
+	case "targets":
+		return runTargets(args[1:], stdout, stderr)
+
 	default:
 		fmt.Fprintf(stderr, "Error: unknown command %q\n", args[0])
 		fmt.Fprintln(stderr, "Run 'messenger --help' for usage.")
@@ -46,10 +51,10 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("send", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 
-	target := flags.String(
+	targets := flags.String(
 		"to",
 		"",
-		"Target platforms (comma-separated or 'all')",
+		"Target platforms, destinations or groups",
 	)
 
 	message := flags.String(
@@ -59,32 +64,24 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	)
 
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage:")
-		fmt.Fprintln(
-			flags.Output(),
-			"  messenger send --to <platforms> --message <text>",
-		)
+		fmt.Fprintln(flags.Output(), `Usage:
+  messenger send --to <targets> --message <text>
 
-		fmt.Fprintln(flags.Output(), "\nOptions:")
+Options:`)
+
 		flags.PrintDefaults()
 
-		fmt.Fprintln(flags.Output(), "\nExamples:")
-		fmt.Fprintln(
-			flags.Output(),
-			`  messenger send --to telegram --message "Hello!"`,
-		)
-		fmt.Fprintln(
-			flags.Output(),
-			`  messenger send --to telegram,discord --message "Hello!"`,
-		)
-		fmt.Fprintln(
-			flags.Output(),
-			`  messenger send --to all --message "Hello!"`,
-		)
+		fmt.Fprintln(flags.Output(), `
+Examples:
+  messenger send --to telegram --message "Hello!"
+  messenger send --to "telegram,discord" --message "Hello!"
+  messenger send --to all --message "System update"
+  messenger send --to developers --message "Build successful"
+  messenger send --to "developers,alerts" --message "System update"`)
 	}
 
 	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
+		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 
@@ -96,9 +93,8 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	platforms, err := messenger.ParsePlatforms(*target)
-	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
+	if strings.TrimSpace(*targets) == "" {
+		fmt.Fprintln(stderr, "Error: at least one target is required.")
 		return 2
 	}
 
@@ -113,29 +109,73 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	return sendMessage(platforms, *message, cfg, stdout, stderr)
-}
-
-// sendMessage delivers a message to the selected platforms.
-func sendMessage(
-	platforms []string,
-	message string,
-	cfg config.Config,
-	stdout, stderr io.Writer,
-) int {
-	createClient := func(platform string) (messenger.Messenger, error) {
+	defaultFactory := func(platform string) (messenger.Messenger, error) {
 		return messenger.NewClient(platform, cfg)
 	}
 
-	messageService := service.NewMessengerService(createClient)
+	return sendToTargets(
+		*targets,
+		*message,
+		defaultFactory,
+		stdout,
+		stderr,
+	)
+}
+
+// sendToTargets resolves destinations and performs concurrent delivery.
+func sendToTargets(
+	expression string,
+	message string,
+	defaultFactory service.ClientFactory,
+	stdout, stderr io.Writer,
+) int {
+	registry, err := destination.Load(destination.DefaultConfigPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+
+	targets, err := registry.Resolve(expression)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 2
+	}
+
+	names := make([]string, 0, len(targets))
+	targetMap := make(map[string]destination.Target, len(targets))
+
+	for _, target := range targets {
+		names = append(names, target.Name)
+		targetMap[target.Name] = target
+	}
+
+	factory := func(name string) (messenger.Messenger, error) {
+		target, exists := targetMap[name]
+		if !exists {
+			return nil, messenger.NewDeliveryError(
+				name,
+				messenger.ErrorConfiguration,
+				0,
+				"destination is not configured",
+			)
+		}
+
+		if target.Builtin {
+			return defaultFactory(target.Platform)
+		}
+
+		return target.Destination.NewClient()
+	}
+
+	messageService := service.NewMessengerService(factory)
 
 	fmt.Fprintf(
 		stdout,
-		"Sending message to %d platform(s)...\n\n",
-		len(platforms),
+		"Sending message to %d destination(s)...\n\n",
+		len(names),
 	)
 
-	report, err := messageService.Send(platforms, message)
+	report, err := messageService.Send(names, message)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
@@ -236,7 +276,8 @@ Usage:
   messenger <command> [options]
 
 Commands:
-  send       Send a message to one or more messaging platforms
+  send       Send a message to one or more destinations
+  targets    List and inspect messaging destinations
   help       Display help information
   version    Display application version
 
@@ -248,14 +289,23 @@ Supported platforms:
   %s
 
 Target selection:
-  Specify a single platform, a comma-separated list of platforms,
-  or 'all' to send a message to every supported platform.
+  Specify a built-in platform, a named destination,
+  a group or a comma-separated list of targets.
+
+  Use 'all' to send a message to all built-in platforms.
+
+  Duplicate target names are automatically removed.
+  Nested destination groups are supported.
 
 Configuration:
-  Settings are loaded from a local .env file and environment
-  variables. Environment variables take precedence.
+  .env           Credentials and environment settings
+  targets.json   Named destinations and groups
+
+  Environment variables take precedence over .env values.
 
   Copy .env.example to .env and configure your credentials.
+  Copy targets.example.json to targets.json to configure
+  named destinations and groups.
 
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot API token
@@ -265,9 +315,15 @@ Environment variables:
 
 Examples:
   messenger send --to telegram --message "Hello, world!"
-  messenger send --to telegram,discord --message "Deployment complete"
+  messenger send --to "telegram,discord" --message "Deployment complete"
   messenger send --to all --message "Build successful"
+  messenger send --to telegram-dev --message "Development update"
+  messenger send --to developers --message "New version released"
+  messenger send --to "developers,alerts" --message "System update"
+  messenger targets list
+  messenger targets show developers
 
-Run 'messenger send --help' for command-specific help.
-`, version, strings.Join(messenger.SupportedPlatforms(), "\n  "))
+Run 'messenger send --help' for send command usage.
+Run 'messenger targets --help' for destination command usage.
+`, version, strings.Join(destination.BuiltinPlatforms(), "\n  "))
 }

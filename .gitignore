@@ -18,5 +18,8 @@ config.local.json
 *.db-shm
 *.db-wal
 
+# Local destination configuration
+/targets.json
+
 # IDE settings
 .idea/

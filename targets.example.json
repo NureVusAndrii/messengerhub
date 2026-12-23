@@ -1,0 +1,41 @@
+{
+  "destinations": {
+    "telegram-dev": {
+      "platform": "telegram",
+      "token_env": "TELEGRAM_BOT_TOKEN",
+      "chat_id_env": "TELEGRAM_DEV_CHAT_ID"
+    },
+    "telegram-alerts": {
+      "platform": "telegram",
+      "token_env": "TELEGRAM_BOT_TOKEN",
+      "chat_id_env": "TELEGRAM_ALERTS_CHAT_ID"
+    },
+    "discord-dev": {
+      "platform": "discord",
+      "webhook_env": "DISCORD_DEV_WEBHOOK_URL"
+    },
+    "discord-alerts": {
+      "platform": "discord",
+      "webhook_env": "DISCORD_ALERTS_WEBHOOK_URL"
+    },
+    "slack-dev": {
+      "platform": "slack",
+      "webhook_env": "SLACK_DEV_WEBHOOK_URL"
+    }
+  },
+  "groups": {
+    "developers": [
+      "telegram-dev",
+      "discord-dev",
+      "slack-dev"
+    ],
+    "alerts": [
+      "telegram-alerts",
+      "discord-alerts"
+    ],
+    "team": [
+      "developers",
+      "alerts"
+    ]
+  }
+}
