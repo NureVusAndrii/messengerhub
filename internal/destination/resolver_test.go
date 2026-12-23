@@ -289,14 +289,16 @@ func TestLoadInvalidConfiguration(t *testing.T) {
 }
 
 func TestNewClientMissingCredential(t *testing.T) {
-	t.Setenv("TEST_DISCORD_WEBHOOK_URL", "")
-
 	item := Destination{
 		Platform:   "discord",
 		WebhookEnv: "TEST_DISCORD_WEBHOOK_URL",
 	}
 
-	client, err := item.NewClient()
+	lookup := func(key string) string {
+		return ""
+	}
+
+	client, err := item.NewClient(lookup)
 
 	if err == nil {
 		t.Fatal("expected a configuration error")

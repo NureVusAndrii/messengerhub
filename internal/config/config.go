@@ -27,6 +27,8 @@ type Config struct {
 	Telegram TelegramConfig
 	Discord  DiscordConfig
 	Slack    SlackConfig
+
+	values map[string]string
 }
 
 // Load reads configuration from a local file and environment variables.
@@ -37,19 +39,29 @@ func Load(path string) (Config, error) {
 	}
 
 	cfg := Config{
-		Telegram: TelegramConfig{
-			BotToken: getValue(values, "TELEGRAM_BOT_TOKEN"),
-			ChatID:   getValue(values, "TELEGRAM_CHAT_ID"),
-		},
-		Discord: DiscordConfig{
-			WebhookURL: getValue(values, "DISCORD_WEBHOOK_URL"),
-		},
-		Slack: SlackConfig{
-			WebhookURL: getValue(values, "SLACK_WEBHOOK_URL"),
-		},
+		values: values,
+	}
+
+	cfg.Telegram = TelegramConfig{
+		BotToken: cfg.Value("TELEGRAM_BOT_TOKEN"),
+		ChatID:   cfg.Value("TELEGRAM_CHAT_ID"),
+	}
+
+	cfg.Discord = DiscordConfig{
+		WebhookURL: cfg.Value("DISCORD_WEBHOOK_URL"),
+	}
+
+	cfg.Slack = SlackConfig{
+		WebhookURL: cfg.Value("SLACK_WEBHOOK_URL"),
 	}
 
 	return cfg, nil
+}
+
+// Value returns a configuration value by its key.
+// Environment variables take precedence over file-based values.
+func (c Config) Value(key string) string {
+	return getValue(c.values, key)
 }
 
 // getValue returns an environment variable or a file-based value.

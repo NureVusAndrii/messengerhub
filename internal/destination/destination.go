@@ -196,16 +196,20 @@ func (r *Registry) GroupNames() []string {
 	return names
 }
 
-// readCredential reads a required environment variable.
-func readCredential(platform, name string) (string, error) {
-	value := strings.TrimSpace(os.Getenv(name))
+// readCredential reads a required configuration value.
+func readCredential(
+	platform string,
+	name string,
+	lookup func(string) string,
+) (string, error) {
+	value := strings.TrimSpace(lookup(name))
 
 	if value == "" {
 		return "", messenger.NewDeliveryError(
 			platform,
 			messenger.ErrorConfiguration,
 			0,
-			fmt.Sprintf("environment variable %s is not configured", name),
+			fmt.Sprintf("configuration value %s is not configured", name),
 		)
 	}
 
@@ -213,7 +217,9 @@ func readCredential(platform, name string) (string, error) {
 }
 
 // NewClient creates a messenger client for a named destination.
-func (d Destination) NewClient() (messenger.Messenger, error) {
+func (d Destination) NewClient(
+	lookup func(string) string,
+) (messenger.Messenger, error) {
 	if err := d.validate(); err != nil {
 		return nil, messenger.NewDeliveryError(
 			d.Platform,
@@ -223,14 +229,31 @@ func (d Destination) NewClient() (messenger.Messenger, error) {
 		)
 	}
 
+	if lookup == nil {
+		return nil, messenger.NewDeliveryError(
+			d.Platform,
+			messenger.ErrorConfiguration,
+			0,
+			"credential lookup is not configured",
+		)
+	}
+
 	switch d.Platform {
 	case "telegram":
-		token, err := readCredential(d.Platform, d.TokenEnv)
+		token, err := readCredential(
+			d.Platform,
+			d.TokenEnv,
+			lookup,
+		)
 		if err != nil {
 			return nil, err
 		}
 
-		chatID, err := readCredential(d.Platform, d.ChatIDEnv)
+		chatID, err := readCredential(
+			d.Platform,
+			d.ChatIDEnv,
+			lookup,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +266,11 @@ func (d Destination) NewClient() (messenger.Messenger, error) {
 		return client, nil
 
 	case "discord":
-		webhook, err := readCredential(d.Platform, d.WebhookEnv)
+		webhook, err := readCredential(
+			d.Platform,
+			d.WebhookEnv,
+			lookup,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +283,11 @@ func (d Destination) NewClient() (messenger.Messenger, error) {
 		return client, nil
 
 	case "slack":
-		webhook, err := readCredential(d.Platform, d.WebhookEnv)
+		webhook, err := readCredential(
+			d.Platform,
+			d.WebhookEnv,
+			lookup,
+		)
 		if err != nil {
 			return nil, err
 		}

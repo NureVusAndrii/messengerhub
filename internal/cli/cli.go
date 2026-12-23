@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"messengerhub/internal/config"
+	"messengerhub/internal/database"
 	"messengerhub/internal/destination"
 	"messengerhub/internal/messenger"
 	"messengerhub/internal/service"
@@ -39,6 +41,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "targets":
 		return runTargets(args[1:], stdout, stderr)
 
+	case "history":
+		return runHistory(args[1:], stdout, stderr)
+
 	default:
 		fmt.Fprintf(stderr, "Error: unknown command %q\n", args[0])
 		fmt.Fprintln(stderr, "Run 'messenger --help' for usage.")
@@ -63,9 +68,15 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		"Message text",
 	)
 
+	noHistory := flags.Bool(
+		"no-history",
+		false,
+		"Do not save the message to local history",
+	)
+
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), `Usage:
-  messenger send --to <targets> --message <text>
+  messenger send --to <targets> --message <text> [options]
 
 Options:`)
 
@@ -77,7 +88,8 @@ Examples:
   messenger send --to "telegram,discord" --message "Hello!"
   messenger send --to all --message "System update"
   messenger send --to developers --message "Build successful"
-  messenger send --to "developers,alerts" --message "System update"`)
+  messenger send --to "developers,alerts" --message "System update"
+  messenger send --to telegram --message "Private message" --no-history`)
 	}
 
 	if err := flags.Parse(args); err != nil {
@@ -117,6 +129,8 @@ Examples:
 		*targets,
 		*message,
 		defaultFactory,
+		cfg.Value,
+		*noHistory,
 		stdout,
 		stderr,
 	)
@@ -127,6 +141,8 @@ func sendToTargets(
 	expression string,
 	message string,
 	defaultFactory service.ClientFactory,
+	lookup func(string) string,
+	noHistory bool,
 	stdout, stderr io.Writer,
 ) int {
 	registry, err := destination.Load(destination.DefaultConfigPath)
@@ -149,6 +165,32 @@ func sendToTargets(
 		targetMap[target.Name] = target
 	}
 
+	var repository *database.HistoryRepository
+
+	if !noHistory {
+		ctx, cancel := context.WithTimeout(
+			context.Background(),
+			databaseTimeout,
+		)
+
+		db, err := database.Open(ctx, database.DefaultPath)
+		cancel()
+
+		if err != nil {
+			fmt.Fprintf(
+				stderr,
+				"Error: failed to initialize history database: %v\n",
+				err,
+			)
+			fmt.Fprintln(stderr, "No messages were sent.")
+			return 1
+		}
+
+		defer db.Close()
+
+		repository = database.NewHistoryRepository(db)
+	}
+
 	factory := func(name string) (messenger.Messenger, error) {
 		target, exists := targetMap[name]
 		if !exists {
@@ -164,7 +206,7 @@ func sendToTargets(
 			return defaultFactory(target.Platform)
 		}
 
-		return target.Destination.NewClient()
+		return target.Destination.NewClient(lookup)
 	}
 
 	messageService := service.NewMessengerService(factory)
@@ -175,6 +217,8 @@ func sendToTargets(
 		len(names),
 	)
 
+	createdAt := time.Now().UTC()
+
 	report, err := messageService.Send(names, message)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -183,11 +227,53 @@ func sendToTargets(
 
 	printDeliveryReport(report, stdout, stderr)
 
+	exitCode := 0
+
 	if report.HasFailures() {
+		exitCode = 1
+	}
+
+	if noHistory {
+		fmt.Fprintln(stdout, "\nHistory: disabled for this message.")
+		return exitCode
+	}
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		databaseTimeout,
+	)
+	defer cancel()
+
+	messageID, err := saveDeliveryHistory(
+		ctx,
+		repository,
+		message,
+		createdAt,
+		report,
+		targetMap,
+	)
+	if err != nil {
+		fmt.Fprintf(
+			stderr,
+			"\nError: failed to save delivery history: %v\n",
+			err,
+		)
+
+		fmt.Fprintln(
+			stderr,
+			"Delivery attempts have already completed. Do not resend automatically.",
+		)
+
 		return 1
 	}
 
-	return 0
+	fmt.Fprintf(
+		stdout,
+		"\nHistory: saved as message #%d\n",
+		messageID,
+	)
+
+	return exitCode
 }
 
 // printDeliveryReport displays the results of message delivery.
@@ -211,7 +297,8 @@ func printDeliveryReport(
 
 		var deliveryError *messenger.DeliveryError
 
-		if errors.As(result.Error, &deliveryError) {
+		if errors.As(result.Error, &deliveryError) &&
+			deliveryError != nil {
 			if deliveryError.StatusCode > 0 {
 				fmt.Fprintf(
 					stderr,
@@ -278,6 +365,7 @@ Usage:
 Commands:
   send       Send a message to one or more destinations
   targets    List and inspect messaging destinations
+  history    View and manage message delivery history
   help       Display help information
   version    Display application version
 
@@ -313,6 +401,13 @@ Environment variables:
   DISCORD_WEBHOOK_URL  Discord incoming webhook URL
   SLACK_WEBHOOK_URL    Slack incoming webhook URL
 
+History:
+  Messages and delivery results are stored locally in
+  data/messengerhub.db.
+
+  Use --no-history to disable storage for a message.
+  The local database is not encrypted.
+
 Examples:
   messenger send --to telegram --message "Hello, world!"
   messenger send --to "telegram,discord" --message "Deployment complete"
@@ -320,10 +415,20 @@ Examples:
   messenger send --to telegram-dev --message "Development update"
   messenger send --to developers --message "New version released"
   messenger send --to "developers,alerts" --message "System update"
+  messenger send --to telegram --message "Private message" --no-history
+
   messenger targets list
   messenger targets show developers
 
+  messenger history
+  messenger history --limit 20
+  messenger history --platform telegram
+  messenger history --status failed
+  messenger history show 1
+  messenger history delete 1
+
 Run 'messenger send --help' for send command usage.
 Run 'messenger targets --help' for destination command usage.
+Run 'messenger history --help' for history command usage.
 `, version, strings.Join(destination.BuiltinPlatforms(), "\n  "))
 }
